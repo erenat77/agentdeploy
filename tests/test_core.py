@@ -306,6 +306,134 @@ class TestAdapterDetection:
         assert adapter.framework_name == "openai-agents"
 
 
+class TestCanaryRollout:
+    def _make_app(self, name: str = "canary-agent"):
+        from agentdeploy import AgentApp
+
+        return AgentApp(name).wrap(_make_langgraph()).resources(memory_mb=1024)
+
+    def test_canary_generates_two_deployments_not_one(self, tmp_path):
+        from agentdeploy import deploy
+
+        (
+            deploy(self._make_app())
+            .to_kubernetes(image="my-agent:0.2.0")
+            .with_replicas(10)
+            .with_canary(percent=10, stable_image="my-agent:0.1.0")
+            .with_output_dir(str(tmp_path))
+            .build()
+        )
+        k8s = tmp_path / "canary-agent" / "k8s"
+        assert (k8s / "deployment-stable.yaml").exists()
+        assert (k8s / "deployment-canary.yaml").exists()
+        assert not (k8s / "deployment.yaml").exists()
+
+    def test_native_replica_split(self, tmp_path):
+        import yaml
+
+        from agentdeploy import deploy
+
+        (
+            deploy(self._make_app())
+            .to_kubernetes(image="my-agent:0.2.0")
+            .with_replicas(10)
+            .with_canary(percent=10, stable_image="my-agent:0.1.0")
+            .with_output_dir(str(tmp_path))
+            .build()
+        )
+        k8s = tmp_path / "canary-agent" / "k8s"
+        stable = yaml.safe_load((k8s / "deployment-stable.yaml").read_text())
+        canary = yaml.safe_load((k8s / "deployment-canary.yaml").read_text())
+        assert stable["spec"]["replicas"] == 9
+        assert canary["spec"]["replicas"] == 1
+
+    def test_deployment_selectors_are_disjoint_and_service_is_broad(self, tmp_path):
+        import yaml
+
+        from agentdeploy import deploy
+
+        (
+            deploy(self._make_app())
+            .to_kubernetes(image="my-agent:0.2.0")
+            .with_replicas(4)
+            .with_canary(percent=25, stable_image="my-agent:0.1.0")
+            .with_output_dir(str(tmp_path))
+            .build()
+        )
+        k8s = tmp_path / "canary-agent" / "k8s"
+        stable = yaml.safe_load((k8s / "deployment-stable.yaml").read_text())
+        canary = yaml.safe_load((k8s / "deployment-canary.yaml").read_text())
+        svc = yaml.safe_load((k8s / "service.yaml").read_text())
+        stable_sel = stable["spec"]["selector"]["matchLabels"]
+        canary_sel = canary["spec"]["selector"]["matchLabels"]
+        assert stable_sel != canary_sel
+        assert "track" in stable_sel
+        assert "track" in canary_sel
+        assert "track" not in svc["spec"]["selector"]
+
+    def test_istio_strategy_generates_mesh_files(self, tmp_path):
+        from agentdeploy import deploy
+
+        (
+            deploy(self._make_app())
+            .to_kubernetes(image="my-agent:0.2.0")
+            .with_replicas(4)
+            .with_canary(percent=20, stable_image="my-agent:0.1.0", strategy="istio")
+            .with_output_dir(str(tmp_path))
+            .build()
+        )
+        k8s = tmp_path / "canary-agent" / "k8s"
+        assert (k8s / "destination-rule.yaml").exists()
+        assert (k8s / "virtual-service.yaml").exists()
+
+    def test_native_strategy_does_not_generate_mesh_files(self, tmp_path):
+        from agentdeploy import deploy
+
+        (
+            deploy(self._make_app())
+            .to_kubernetes(image="my-agent:0.2.0")
+            .with_replicas(4)
+            .with_canary(percent=20, stable_image="my-agent:0.1.0", strategy="native")
+            .with_output_dir(str(tmp_path))
+            .build()
+        )
+        k8s = tmp_path / "canary-agent" / "k8s"
+        assert not (k8s / "destination-rule.yaml").exists()
+        assert not (k8s / "virtual-service.yaml").exists()
+
+    def test_with_canary_validation(self):
+        from agentdeploy import deploy
+
+        app = self._make_app()
+        with pytest.raises(ValueError, match="percent"):
+            deploy(app).to_kubernetes(image="img:new").with_canary(percent=0, stable_image="img:old")
+        with pytest.raises(ValueError, match="percent"):
+            deploy(app).to_kubernetes(image="img:new").with_canary(
+                percent=100, stable_image="img:old"
+            )
+        with pytest.raises(ValueError, match="stable_image"):
+            deploy(app).to_kubernetes(image="img:new").with_canary(percent=10, stable_image="")
+        with pytest.raises(ValueError, match="strategy"):
+            deploy(app).to_kubernetes(image="img:new").with_canary(
+                percent=10, stable_image="img:old", strategy="linkerd"
+            )
+
+    def test_canary_next_steps_include_promote_and_rollback(self, tmp_path):
+        from agentdeploy import deploy
+
+        result = (
+            deploy(self._make_app())
+            .to_kubernetes(image="my-agent:0.2.0")
+            .with_replicas(10)
+            .with_canary(percent=10, stable_image="my-agent:0.1.0")
+            .with_output_dir(str(tmp_path))
+            .build()
+        )
+        steps_text = " ".join(result.next_steps).lower()
+        assert "promote" in steps_text
+        assert "rollback" in steps_text
+
+
 class TestHITLGate:
     @pytest.mark.asyncio
     async def test_console_approve(self, monkeypatch):
