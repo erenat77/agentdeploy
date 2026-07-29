@@ -631,7 +631,9 @@ class TestTelemetry:
             telemetry._tracer = mock_tracer
             telemetry.enabled = True
 
-            async with telemetry.trace("invoke", agent_name="my-agent", framework="langgraph") as span:
+            async with telemetry.trace(
+                "invoke", agent_name="my-agent", framework="langgraph"
+            ) as span:
                 span.set_tokens(prompt=200, completion=100, model="gpt-4o-mini")
                 span.set_attribute("custom.field", "val")
                 span.record_exception(ValueError("boom"))
@@ -750,11 +752,7 @@ class TestCloudRunTarget:
         from agentdeploy.targets.cloud_run import CloudRunTarget
 
         app = self._make_app()
-        result = (
-            CloudRunTarget(app, project="proj")
-            .with_output_dir(str(tmp_path))
-            .build()
-        )
+        result = CloudRunTarget(app, project="proj").with_output_dir(str(tmp_path)).build()
         svc = yaml.safe_load((Path(result.output_dir) / "service.yaml").read_text())
         env_names = [e["name"] for e in svc["spec"]["template"]["spec"]["containers"][0]["env"]]
         assert "API_KEY" in env_names
@@ -784,10 +782,7 @@ class TestDockerComposeExtended:
 
         app = self._make_app()
         result = (
-            deploy(app)
-            .to_docker_compose(output_dir=str(tmp_path))
-            .with_otel_collector()
-            .build()
+            deploy(app).to_docker_compose(output_dir=str(tmp_path)).with_otel_collector().build()
         )
         compose = yaml.safe_load(Path(result.compose_path).read_text())
         assert "otel-collector" in compose["services"]
@@ -804,7 +799,9 @@ class TestDockerComposeExtended:
         result = (
             deploy(app)
             .to_docker_compose(output_dir=str(tmp_path))
-            .with_service("postgres", {"image": "postgres:15", "environment": {"POSTGRES_DB": "agents"}})
+            .with_service(
+                "postgres", {"image": "postgres:15", "environment": {"POSTGRES_DB": "agents"}}
+            )
             .build()
         )
         compose = yaml.safe_load(Path(result.compose_path).read_text())
@@ -1033,7 +1030,7 @@ class TestKubernetesTargetExtended:
         from agentdeploy import deploy
 
         app = self._make_app()
-        result = (
+        (
             deploy(app)
             .to_kubernetes()
             .with_base_image("python:3.12-alpine")
@@ -1233,9 +1230,7 @@ class TestHITLGateExtended:
             await asyncio.sleep(0.05)
             if gate._pending:
                 checkpoint_id = list(gate._pending.keys())[0]
-                await gate.resolve(
-                    checkpoint_id, CheckpointResult(decision=HITLDecision.APPROVE)
-                )
+                await gate.resolve(checkpoint_id, CheckpointResult(decision=HITLDecision.APPROVE))
 
         task = asyncio.create_task(resolve_after_delay())
         result = await gate.checkpoint("state")
@@ -1367,9 +1362,7 @@ class TestCLI:
             "app = AgentApp('dry-agent').wrap(agent)\n"
         )
         runner = CliRunner()
-        result = runner.invoke(
-            app, ["build", "--config", str(config_py), "--dry-run"]
-        )
+        result = runner.invoke(app, ["build", "--config", str(config_py), "--dry-run"])
         assert result.exit_code == 0
         assert "Dry run" in result.output
 
@@ -1402,7 +1395,5 @@ class TestCLI:
         config_py = tmp_path / "agentdeploy_config.py"
         config_py.write_text("raise ImportError('missing dep')\n")
         runner = CliRunner()
-        result = runner.invoke(
-            app, ["build", "--config", str(config_py)]
-        )
+        result = runner.invoke(app, ["build", "--config", str(config_py)])
         assert result.exit_code == 1
