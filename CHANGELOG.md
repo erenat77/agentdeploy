@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-07-28
+
 ### Changed
 - Generated Kubernetes and Docker Compose images no longer install `curl`
   for healthchecks. The healthcheck now uses stdlib `urllib`, which keeps
@@ -40,5 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Test suite covering core wrappers, Kubernetes target, Docker Compose
   target, HITL gate, and telemetry.
 
-[Unreleased]: https://github.com/erenat77/agentdeploy/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/erenat77/agentdeploy/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/erenat77/agentdeploy/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/erenat77/agentdeploy/releases/tag/v0.1.0
