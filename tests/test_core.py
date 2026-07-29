@@ -406,7 +406,9 @@ class TestCanaryRollout:
 
         app = self._make_app()
         with pytest.raises(ValueError, match="percent"):
-            deploy(app).to_kubernetes(image="img:new").with_canary(percent=0, stable_image="img:old")
+            deploy(app).to_kubernetes(image="img:new").with_canary(
+                percent=0, stable_image="img:old"
+            )
         with pytest.raises(ValueError, match="percent"):
             deploy(app).to_kubernetes(image="img:new").with_canary(
                 percent=100, stable_image="img:old"

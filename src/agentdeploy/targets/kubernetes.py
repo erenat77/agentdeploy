@@ -23,10 +23,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
-from agentdeploy.core.app import AgentApp
+from agentdeploy.adapters.base import AgentAdapter
+from agentdeploy.core.app import AgentApp, AgentConfig
 from agentdeploy.core.hitl import HITLConfig
 from agentdeploy.core.observability import OtelConfig
 
@@ -129,13 +131,9 @@ class KubernetesTarget:
                 "that will continue to serve stable traffic."
             )
         if not isinstance(percent, (int, float)) or not (0 < int(percent) < 100):
-            raise ValueError(
-                f"percent must be between 1 and 99 (exclusive), got {percent!r}."
-            )
+            raise ValueError(f"percent must be between 1 and 99 (exclusive), got {percent!r}.")
         if strategy not in ("native", "istio"):
-            raise ValueError(
-                f"strategy must be 'native' or 'istio', got {strategy!r}."
-            )
+            raise ValueError(f"strategy must be 'native' or 'istio', got {strategy!r}.")
         self._canary = CanaryConfig(
             stable_image=stable_image,
             percent=int(percent),
@@ -147,6 +145,7 @@ class KubernetesTarget:
         """Generate all deployment artifacts and write them to disk."""
         cfg = self.app.to_config()
         adapter = self.app._adapter
+        assert adapter is not None, "AgentApp has no wrapped agent — call .wrap() first"
         out = Path(self._output_dir) / cfg.name
         k8s_dir = out / "k8s"
         out.mkdir(parents=True, exist_ok=True)
@@ -155,41 +154,47 @@ class KubernetesTarget:
         files: list[Path] = []
         k8s_resources: list[str] = []
 
-        dockerfile = self._generate_dockerfile(cfg, adapter)
         df_path = out / "Dockerfile"
-        df_path.write_text(dockerfile)
+        df_path.write_text(self._generate_dockerfile(cfg, adapter))
         files.append(df_path)
 
-        server_code = adapter.entrypoint_code(cfg.name, self.app._port)
         server_path = out / "server.py"
-        server_path.write_text(server_code)
+        server_path.write_text(adapter.entrypoint_code(cfg.name, self.app._port))
         files.append(server_path)
 
         if self._canary:
             canary_replicas = max(1, round(self._replicas * self._canary.percent / 100))
             stable_replicas = max(1, self._replicas - canary_replicas)
 
-            stable_manifest = self._build_deployment_dict(
-                cfg,
-                name=cfg.name,
-                image=self._canary.stable_image,
-                replicas=stable_replicas,
-                track="stable",
-            )
             stable_path = k8s_dir / "deployment-stable.yaml"
-            stable_path.write_text(yaml.dump(stable_manifest, default_flow_style=False))
+            stable_path.write_text(
+                yaml.dump(
+                    self._build_deployment_dict(
+                        cfg,
+                        name=cfg.name,
+                        image=self._canary.stable_image,
+                        replicas=stable_replicas,
+                        track="stable",
+                    ),
+                    default_flow_style=False,
+                )
+            )
             files.append(stable_path)
             k8s_resources.append("deployment-stable.yaml")
 
-            canary_manifest = self._build_deployment_dict(
-                cfg,
-                name=f"{cfg.name}-canary",
-                image=self.image,
-                replicas=canary_replicas,
-                track="canary",
-            )
             canary_path = k8s_dir / "deployment-canary.yaml"
-            canary_path.write_text(yaml.dump(canary_manifest, default_flow_style=False))
+            canary_path.write_text(
+                yaml.dump(
+                    self._build_deployment_dict(
+                        cfg,
+                        name=f"{cfg.name}-canary",
+                        image=self.image,
+                        replicas=canary_replicas,
+                        track="canary",
+                    ),
+                    default_flow_style=False,
+                )
+            )
             files.append(canary_path)
             k8s_resources.append("deployment-canary.yaml")
 
@@ -206,28 +211,24 @@ class KubernetesTarget:
                 )
                 files.append(vs_path)
         else:
-            deploy_manifest = self._deployment_manifest(cfg)
             dep_path = k8s_dir / "deployment.yaml"
-            dep_path.write_text(yaml.dump(deploy_manifest, default_flow_style=False))
+            dep_path.write_text(yaml.dump(self._deployment_manifest(cfg), default_flow_style=False))
             files.append(dep_path)
             k8s_resources.append("deployment.yaml")
 
-        svc_manifest = self._service_manifest(cfg)
         svc_path = k8s_dir / "service.yaml"
-        svc_path.write_text(yaml.dump(svc_manifest, default_flow_style=False))
+        svc_path.write_text(yaml.dump(self._service_manifest(cfg), default_flow_style=False))
         files.append(svc_path)
         k8s_resources.append("service.yaml")
 
-        hpa_manifest = self._hpa_manifest(cfg)
         hpa_path = k8s_dir / "hpa.yaml"
-        hpa_path.write_text(yaml.dump(hpa_manifest, default_flow_style=False))
+        hpa_path.write_text(yaml.dump(self._hpa_manifest(cfg), default_flow_style=False))
         files.append(hpa_path)
         k8s_resources.append("hpa.yaml")
 
         if cfg.secrets:
-            secret_manifest = self._secret_placeholder(cfg)
             sec_path = k8s_dir / "secret.yaml"
-            sec_path.write_text(yaml.dump(secret_manifest, default_flow_style=False))
+            sec_path.write_text(yaml.dump(self._secret_placeholder(cfg), default_flow_style=False))
             files.append(sec_path)
             k8s_resources.append("secret.yaml")
 
@@ -250,7 +251,7 @@ class KubernetesTarget:
             next_steps=self._next_steps(cfg),
         )
 
-    def _generate_dockerfile(self, cfg, adapter) -> str:
+    def _generate_dockerfile(self, cfg: AgentConfig, adapter: AgentAdapter) -> str:
         extras = adapter.pip_extras()
         pip_install = " ".join(extras) if extras else ""
         env_lines = "\n".join(f'ENV {k}="{v}"' for k, v in cfg.env_vars.items())
@@ -284,16 +285,16 @@ CMD ["python", "server.py"]
 
     def _build_deployment_dict(
         self,
-        cfg,
+        cfg: AgentConfig,
         *,
         name: str,
         image: str,
         replicas: int,
         track: str | None = None,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Core deployment manifest builder shared by standard and canary paths."""
         full_image = f"{self.registry}/{image}" if self.registry else image
-        env_vars = [{"name": k, "value": v} for k, v in cfg.env_vars.items()]
+        env_vars: list[dict[str, Any]] = [{"name": k, "value": v} for k, v in cfg.env_vars.items()]
         for secret_name in cfg.secrets:
             env_vars.append(
                 {
@@ -307,8 +308,8 @@ CMD ["python", "server.py"]
                 }
             )
 
-        pod_labels: dict = {"app": cfg.name, "version": cfg.version}
-        selector_labels: dict = {"app": cfg.name}
+        pod_labels: dict[str, str] = {"app": cfg.name, "version": cfg.version}
+        selector_labels: dict[str, str] = {"app": cfg.name}
         if track:
             pod_labels["track"] = track
             selector_labels["track"] = track
@@ -368,12 +369,12 @@ CMD ["python", "server.py"]
             },
         }
 
-    def _deployment_manifest(self, cfg) -> dict:
+    def _deployment_manifest(self, cfg: AgentConfig) -> dict[str, Any]:
         return self._build_deployment_dict(
             cfg, name=cfg.name, image=self.image, replicas=self._replicas
         )
 
-    def _service_manifest(self, cfg) -> dict:
+    def _service_manifest(self, cfg: AgentConfig) -> dict[str, Any]:
         return {
             "apiVersion": "v1",
             "kind": "Service",
@@ -385,7 +386,7 @@ CMD ["python", "server.py"]
             },
         }
 
-    def _hpa_manifest(self, cfg) -> dict:
+    def _hpa_manifest(self, cfg: AgentConfig) -> dict[str, Any]:
         return {
             "apiVersion": "autoscaling/v2",
             "kind": "HorizontalPodAutoscaler",
@@ -413,7 +414,7 @@ CMD ["python", "server.py"]
             },
         }
 
-    def _secret_placeholder(self, cfg) -> dict:
+    def _secret_placeholder(self, cfg: AgentConfig) -> dict[str, Any]:
         return {
             "apiVersion": "v1",
             "kind": "Secret",
@@ -425,14 +426,14 @@ CMD ["python", "server.py"]
             "stringData": {s: f"<FILL_IN_{s.upper()}>" for s in cfg.secrets},
         }
 
-    def _kustomization(self, resources: list[str]) -> dict:
+    def _kustomization(self, resources: list[str]) -> dict[str, Any]:
         return {
             "apiVersion": "kustomize.config.k8s.io/v1beta1",
             "kind": "Kustomization",
             "resources": resources,
         }
 
-    def _istio_destination_rule(self, cfg) -> dict:
+    def _istio_destination_rule(self, cfg: AgentConfig) -> dict[str, Any]:
         return {
             "apiVersion": "networking.istio.io/v1alpha1",
             "kind": "DestinationRule",
@@ -446,7 +447,7 @@ CMD ["python", "server.py"]
             },
         }
 
-    def _istio_virtual_service(self, cfg) -> dict:
+    def _istio_virtual_service(self, cfg: AgentConfig) -> dict[str, Any]:
         assert self._canary is not None
         stable_weight = 100 - self._canary.percent
         canary_weight = self._canary.percent
@@ -473,7 +474,7 @@ CMD ["python", "server.py"]
             },
         }
 
-    def _next_steps(self, cfg) -> list[str]:
+    def _next_steps(self, cfg: AgentConfig) -> list[str]:
         full_image = f"{self.registry}/{self.image}" if self.registry else self.image
 
         if self._canary:
