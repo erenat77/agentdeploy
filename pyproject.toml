@@ -158,3 +158,9 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["agentdeploy"]
+
+[tool.coverage.report]
+fail_under = 95

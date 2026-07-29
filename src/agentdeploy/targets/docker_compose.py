@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
-from agentdeploy.core.app import AgentApp
+from agentdeploy.adapters.base import AgentAdapter
+from agentdeploy.core.app import AgentApp, AgentConfig
 
 
 @dataclass
@@ -22,7 +24,7 @@ class DockerComposeTarget:
 
     _redis: bool = field(default=False, init=False)
     _otel_collector: bool = field(default=False, init=False)
-    _extra_services: dict = field(default_factory=dict, init=False)
+    _extra_services: dict[str, Any] = field(default_factory=dict, init=False)
 
     def with_redis(self) -> DockerComposeTarget:
         """Add a Redis sidecar for shared agent state / queue."""
@@ -34,7 +36,7 @@ class DockerComposeTarget:
         self._otel_collector = True
         return self
 
-    def with_service(self, name: str, definition: dict) -> DockerComposeTarget:
+    def with_service(self, name: str, definition: dict[str, Any]) -> DockerComposeTarget:
         """Add an arbitrary extra service to the compose file."""
         self._extra_services[name] = definition
         return self
@@ -42,6 +44,7 @@ class DockerComposeTarget:
     def build(self) -> DockerComposeResult:
         cfg = self.app.to_config()
         adapter = self.app._adapter
+        assert adapter is not None
         out = Path(self.output_dir) / cfg.name
         out.mkdir(parents=True, exist_ok=True)
 
@@ -66,7 +69,7 @@ class DockerComposeTarget:
             ],
         )
 
-    def _generate_dockerfile(self, cfg, adapter) -> str:
+    def _generate_dockerfile(self, cfg: AgentConfig, adapter: AgentAdapter) -> str:
         extras = adapter.pip_extras()
         pip_install = " ".join(extras) if extras else ""
         return f"""FROM python:3.11-slim
@@ -77,9 +80,9 @@ EXPOSE {self.app._port}
 CMD ["python", "server.py"]
 """
 
-    def _compose_manifest(self, cfg) -> dict:
-        depends_on = []
-        services: dict = {}
+    def _compose_manifest(self, cfg: AgentConfig) -> dict[str, Any]:
+        depends_on: list[str] = []
+        services: dict[str, Any] = {}
 
         agent_env = dict(cfg.env_vars)
         if self._redis:
@@ -96,7 +99,7 @@ CMD ["python", "server.py"]
             f"sys.exit(0 if urllib.request.urlopen('{probe_url}',timeout=5)"
             ".status==200 else 1)"
         )
-        agent_service: dict = {
+        agent_service: dict[str, Any] = {
             "build": ".",
             "ports": [f"{self.app._port}:{self.app._port}"],
             "environment": agent_env,

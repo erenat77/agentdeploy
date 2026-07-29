@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.console import Console
@@ -28,7 +29,7 @@ console = Console()
 
 
 @app.command()
-def version():
+def version() -> None:
     """Print the installed AgentDeploy version."""
     from agentdeploy import __version__
 
@@ -50,7 +51,7 @@ def init(
         "-t",
         help="Deploy target: kubernetes | docker-compose | lambda | cloud-run",
     ),
-):
+) -> None:
     """Scaffold a new AgentDeploy project with example files."""
     proj_dir = Path(name)
     if proj_dir.exists():
@@ -84,7 +85,7 @@ def validate(
         "-c",
         help="Path to the agentdeploy config file",
     ),
-):
+) -> None:
     """Validate an AgentApp configuration without generating files."""
     cfg_path = Path(config)
     if not cfg_path.exists():
@@ -132,7 +133,7 @@ def build(
         "--dry-run",
         help="Validate and show what would be generated without writing files",
     ),
-):
+) -> None:
     """Generate deployment artifacts from an agentdeploy config."""
     cfg_path = Path(config)
     if not cfg_path.exists():
@@ -171,12 +172,14 @@ def build(
         console.print(f"  {step}")
 
 
-def _load_app_from_config(cfg_path: Path):
+def _load_app_from_config(cfg_path: Path) -> Any:
     """
     Import the config module and return the AgentApp it exports.
     Expects the config file to expose `app = AgentApp(...).wrap(...)`.
     """
     spec = importlib.util.spec_from_file_location("agentdeploy_config", cfg_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load spec from '{cfg_path}'.")
     module = importlib.util.module_from_spec(spec)
     sys.path.insert(0, str(cfg_path.parent))
     spec.loader.exec_module(module)
