@@ -57,7 +57,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentdeploy"
-version = "0.1.0"
+version = "0.1.1"
 description = "Zero-boilerplate deployment for AI agent frameworks — LangGraph, CrewAI, OpenAI Agents SDK, and custom agents"
 readme = "README.md"
 requires-python = ">=3.11"
