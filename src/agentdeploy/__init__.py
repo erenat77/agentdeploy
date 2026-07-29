@@ -19,7 +19,7 @@ from agentdeploy.core.deploy import deploy
 from agentdeploy.core.hitl import CheckpointResult, HITLDecision, HITLGate
 from agentdeploy.core.observability import Telemetry
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "AgentApp",
