@@ -15,6 +15,7 @@ Public API:
 """
 
 from agentdeploy.core.app import AgentApp
+from agentdeploy.core.budget import BudgetExceededError, BudgetGuard
 from agentdeploy.core.deploy import deploy
 from agentdeploy.core.hitl import CheckpointResult, HITLDecision, HITLGate
 from agentdeploy.core.observability import Telemetry
@@ -28,5 +29,7 @@ __all__ = [
     "HITLDecision",
     "CheckpointResult",
     "Telemetry",
+    "BudgetGuard",
+    "BudgetExceededError",
     "__version__",
 ]

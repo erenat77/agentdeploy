@@ -436,6 +436,110 @@ class TestCanaryRollout:
         assert "rollback" in steps_text
 
 
+class TestBudgetGuard:
+    def test_active_model_returns_preferred_under_budget(self):
+        from agentdeploy import BudgetGuard
+
+        guard = BudgetGuard(limit_usd=10.00, on_exceed="swap", fallback_model="gpt-4o-mini")
+        assert guard.active_model("gpt-4o") == "gpt-4o"
+
+    def test_active_model_returns_fallback_when_exceeded(self):
+        from agentdeploy import BudgetGuard
+
+        guard = BudgetGuard(limit_usd=1.00, on_exceed="swap", fallback_model="gpt-4o-mini")
+        guard.record(1.50)
+        assert guard.active_model("gpt-4o") == "gpt-4o-mini"
+
+    def test_active_model_raises_when_exceeded_pause(self):
+        from agentdeploy import BudgetExceededError, BudgetGuard
+
+        guard = BudgetGuard(limit_usd=1.00, on_exceed="pause")
+        guard.record(1.01)
+        with pytest.raises(BudgetExceededError):
+            guard.active_model("gpt-4o")
+
+    def test_record_accumulates_spend(self):
+        from agentdeploy import BudgetGuard
+
+        guard = BudgetGuard(limit_usd=10.00)
+        guard.record(1.50)
+        guard.record(2.25)
+        assert abs(guard.spent_usd - 3.75) < 1e-9
+        assert abs(guard.remaining_usd - 6.25) < 1e-9
+
+    def test_alert_fires_once_at_threshold(self, monkeypatch):
+        from agentdeploy import BudgetGuard
+
+        calls = []
+        monkeypatch.setattr("httpx.post", lambda url, **kw: calls.append((url, kw)))
+        guard = BudgetGuard(
+            limit_usd=10.00,
+            alert_at_pct=80,
+            alert_webhook="https://example.com/alert",
+        )
+        guard.record(7.00)  # 70% — no alert yet
+        assert len(calls) == 0
+        guard.record(1.50)  # 85% — alert fires
+        assert len(calls) == 1
+        guard.record(1.00)  # 95% — no second alert
+        assert len(calls) == 1
+
+    def test_alert_payload_contains_spend_info(self, monkeypatch):
+        from agentdeploy import BudgetGuard
+
+        payloads = []
+        monkeypatch.setattr("httpx.post", lambda url, json=None, **kw: payloads.append(json))
+        guard = BudgetGuard(
+            limit_usd=10.00,
+            alert_at_pct=80,
+            alert_webhook="https://example.com/alert",
+        )
+        guard.record(9.00)
+        assert payloads[0]["event"] == "budget_alert"
+        assert payloads[0]["spent_usd"] == 9.0
+        assert payloads[0]["limit_usd"] == 10.0
+
+    def test_validation_rejects_bad_inputs(self):
+        from agentdeploy import BudgetGuard
+
+        with pytest.raises(ValueError, match="on_exceed"):
+            BudgetGuard(limit_usd=10.0, on_exceed="ignore")
+        with pytest.raises(ValueError, match="fallback_model"):
+            BudgetGuard(limit_usd=10.0, on_exceed="swap", fallback_model="")
+        with pytest.raises(ValueError, match="alert_at_pct"):
+            BudgetGuard(limit_usd=10.0, alert_at_pct=0)
+        with pytest.raises(ValueError, match="limit_usd"):
+            BudgetGuard(limit_usd=-1.0)
+
+    @pytest.mark.asyncio
+    async def test_telemetry_records_budget_after_span(self):
+        from agentdeploy import BudgetGuard, Telemetry
+
+        guard = BudgetGuard(limit_usd=10.00, on_exceed="swap", fallback_model="gpt-4o-mini")
+        telemetry = Telemetry("test-svc", enabled=False, budget=guard)
+
+        async with telemetry.trace("invoke") as span:
+            span.set_tokens(prompt=1000, completion=500, model="gpt-4o")
+
+        # gpt-4o: 1000 * 0.005/1000 + 500 * 0.015/1000 = 0.005 + 0.0075 = 0.0125
+        assert guard.spent_usd > 0
+        assert abs(guard.spent_usd - 0.0125) < 1e-9
+
+    @pytest.mark.asyncio
+    async def test_telemetry_records_budget_on_exception(self):
+        from agentdeploy import BudgetGuard, Telemetry
+
+        guard = BudgetGuard(limit_usd=10.00)
+        telemetry = Telemetry("test-svc", enabled=False, budget=guard)
+
+        with pytest.raises(ValueError):
+            async with telemetry.trace("invoke") as span:
+                span.set_tokens(prompt=500, completion=200, model="gpt-4o-mini")
+                raise ValueError("agent failed")
+
+        assert guard.spent_usd > 0  # cost still recorded even on failure
+
+
 class TestHITLGate:
     @pytest.mark.asyncio
     async def test_console_approve(self, monkeypatch):

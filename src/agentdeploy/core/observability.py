@@ -21,7 +21,10 @@ import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from agentdeploy.core.budget import BudgetGuard
 
 try:
     from opentelemetry import trace
@@ -58,6 +61,7 @@ class AgentSpan:
         self._prompt_tokens = 0
         self._completion_tokens = 0
         self._model = ""
+        self._cost_usd: float | None = None
 
     def set_tokens(
         self,
@@ -69,11 +73,12 @@ class AgentSpan:
         self._prompt_tokens = prompt
         self._completion_tokens = completion
         self._model = model
+        cost = self._estimate_cost(prompt, completion, model)
+        self._cost_usd = cost
         if self._span and OTEL_AVAILABLE:
             self._span.set_attribute("llm.prompt_tokens", prompt)
             self._span.set_attribute("llm.completion_tokens", completion)
             self._span.set_attribute("llm.model", model)
-            cost = self._estimate_cost(prompt, completion, model)
             if cost is not None:
                 self._span.set_attribute("llm.cost_usd", round(cost, 6))
 
@@ -88,6 +93,10 @@ class AgentSpan:
     @property
     def elapsed_ms(self) -> float:
         return (time.perf_counter() - self._start_time) * 1000
+
+    @property
+    def cost_usd(self) -> float | None:
+        return self._cost_usd
 
     def _estimate_cost(self, prompt: int, completion: int, model: str) -> float | None:
         rates = COST_PER_1K_TOKENS.get(model)
@@ -108,10 +117,12 @@ class Telemetry:
         *,
         otel_endpoint: str = "",
         enabled: bool = True,
+        budget: BudgetGuard | None = None,
     ) -> None:
         self.service_name = service_name
         self.enabled = enabled and OTEL_AVAILABLE
         self._tracer = None
+        self._budget = budget
 
         if self.enabled and otel_endpoint:
             provider = TracerProvider()
@@ -152,9 +163,15 @@ class Telemetry:
                 except Exception as e:
                     agent_span.record_exception(e)
                     raise
+                finally:
+                    if self._budget and agent_span.cost_usd is not None:
+                        self._budget.record(agent_span.cost_usd)
         else:
             agent_span = AgentSpan(None, start)
             try:
                 yield agent_span
             except Exception:
                 raise
+            finally:
+                if self._budget and agent_span.cost_usd is not None:
+                    self._budget.record(agent_span.cost_usd)
