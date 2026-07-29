@@ -6,10 +6,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
-from agentdeploy.core.app import AgentApp
+from agentdeploy.adapters.base import AgentAdapter
+from agentdeploy.core.app import AgentApp, AgentConfig
 
 
 @dataclass
@@ -45,6 +47,7 @@ class LambdaTarget:
 
         cfg = self.app.to_config()
         adapter = self.app._adapter
+        assert adapter is not None
         mem = self._memory_mb or cfg.memory_mb
         timeout = self._timeout_seconds or min(cfg.timeout_seconds, 900)
 
@@ -71,7 +74,7 @@ class LambdaTarget:
             ],
         )
 
-    def _handler_code(self, cfg, adapter) -> str:
+    def _handler_code(self, cfg: AgentConfig, adapter: AgentAdapter) -> str:
         extras = adapter.pip_extras()
         return f"""
 import json, os, asyncio
@@ -113,7 +116,7 @@ async def _invoke(user_input):
     raise RuntimeError("Agent has no invocable method.")
 """
 
-    def _sam_template(self, cfg, mem: int, timeout: int) -> dict:
+    def _sam_template(self, cfg: AgentConfig, mem: int, timeout: int) -> dict[str, Any]:
         env = {k: v for k, v in cfg.env_vars.items()}
         return {
             "AWSTemplateFormatVersion": "2010-09-09",
@@ -144,7 +147,7 @@ async def _invoke(user_input):
             },
         }
 
-    def _dockerfile(self, cfg, adapter) -> str:
+    def _dockerfile(self, cfg: AgentConfig, adapter: AgentAdapter) -> str:
         extras = " ".join(adapter.pip_extras())
         return f"""FROM public.ecr.aws/lambda/python:3.11
 RUN pip install --no-cache-dir {extras or ""}

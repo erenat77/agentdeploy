@@ -7,10 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
-from agentdeploy.core.app import AgentApp
+from agentdeploy.core.app import AgentApp, AgentConfig
 
 
 @dataclass
@@ -44,6 +45,7 @@ class CloudRunTarget:
     def build(self) -> CloudRunResult:
         cfg = self.app.to_config()
         adapter = self.app._adapter
+        assert adapter is not None
         svc = self.service_name or cfg.name
         image = f"gcr.io/{self.project}/{svc}:{cfg.version}"
 
@@ -78,7 +80,7 @@ CMD ["python", "server.py"]
             ],
         )
 
-    def _service_manifest(self, cfg, svc: str, image: str) -> dict:
+    def _service_manifest(self, cfg: AgentConfig, svc: str, image: str) -> dict[str, Any]:
         env_vars = [{"name": k, "value": v} for k, v in cfg.env_vars.items()]
         return {
             "apiVersion": "serving.knative.dev/v1",

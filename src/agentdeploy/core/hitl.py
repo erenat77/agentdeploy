@@ -78,7 +78,7 @@ class HITLGate:
         self.timeout_seconds = timeout_seconds
         self.auto_approve_after = auto_approve_after
         self.console_fallback = console_fallback
-        self._pending: dict[str, asyncio.Future] = {}
+        self._pending: dict[str, asyncio.Future[CheckpointResult]] = {}
 
     async def checkpoint(
         self,
@@ -125,10 +125,12 @@ class HITLGate:
         if future and not future.done():
             future.set_result(result)
 
-    async def _wait_for_webhook(self, checkpoint_id: str, payload: dict) -> CheckpointResult:
+    async def _wait_for_webhook(
+        self, checkpoint_id: str, payload: dict[str, Any]
+    ) -> CheckpointResult:
         import httpx
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         future: asyncio.Future[CheckpointResult] = loop.create_future()
         self._pending[checkpoint_id] = future
 
@@ -158,7 +160,7 @@ class HITLGate:
         finally:
             self._pending.pop(checkpoint_id, None)
 
-    async def _notify_slack(self, checkpoint_id: str, payload: dict) -> CheckpointResult:
+    async def _notify_slack(self, checkpoint_id: str, payload: dict[str, Any]) -> CheckpointResult:
         import httpx
 
         message = {
@@ -172,7 +174,7 @@ class HITLGate:
         except Exception as e:
             logger.error(f"Slack delivery failed: {e}")
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         future: asyncio.Future[CheckpointResult] = loop.create_future()
         self._pending[checkpoint_id] = future
         try:
@@ -185,7 +187,7 @@ class HITLGate:
         finally:
             self._pending.pop(checkpoint_id, None)
 
-    async def _console_prompt(self, payload: dict) -> CheckpointResult:
+    async def _console_prompt(self, payload: dict[str, Any]) -> CheckpointResult:
         print(f"\n[HITLGate] Checkpoint: {payload.get('description', '')}")
         print(f"State: {payload.get('state', '')}")
         choice = input("Decision [approve/reject/modify]: ").strip().lower()
